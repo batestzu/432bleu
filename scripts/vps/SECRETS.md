@@ -58,17 +58,41 @@ Ships as the literal `yourSecretKey2020` in `.env.template:200` — confirm prod
 
 ### `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET`
 
-These live in **two** places and must match:
+**One place since 2026-11-21: `.env`.** Both consumers read the same two values:
 
-1. `.env`, passed through `docker-compose.livekit.yaml:22-23`
-2. the `keys:` block in `livekit-config.yaml:23`
+- `back` gets them as `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` (`docker-compose.livekit.yaml:27-28`)
+- `livekit` gets them as `LIVEKIT_KEYS="<key>: <secret>"` (`docker-compose.livekit.yaml:11`).
+  `livekit-config.yaml` has **no** `keys:` block, and must never get one again: it is tracked in a
+  public repo.
 
-Change one without the other and LiveKit rejects every token — proximity video and the megaphone
-die, with no obvious error in the UI. This is the easiest one to get wrong, because a YAML config
-file is not where people look for a credential.
+If the two ever disagreed, LiveKit would reject every token, and proximity video and the megaphone
+would die with no obvious error in the UI. That can no longer happen by editing one file. A missing
+value makes compose refuse to run (`:?`), rather than start LiveKit with an empty key.
 
-Template ships dev defaults (`LIVEKIT_API_KEY=devkey`, `LIVEKIT_API_SECRET=1234...`), so these are
-worth auditing.
+**Rotate** (never during a show: recreating `livekit` + `back` drops every call for a few seconds):
+
+```
+cd /home/vspot/workadventure && python3 scripts/vps/rotate_livekit_keys.py .env
+```
+
+```
+docker compose up -d --force-recreate --no-deps livekit back
+```
+
+The script backs up `.env` (mode 600), writes a hex-only pair, and prints only the key ID and a
+sha256 prefix of the secret. `COMPOSE_FILE` in `.env` supplies both compose files. Then prove it,
+from the VPS and from outside: the new `.env` must get `HTTP 200`, the backup (old pair) `HTTP 401`.
+
+```
+python3 scripts/vps/livekit_token_check.py .env https://livekit.432bleu.com
+```
+
+**Burned:** the pair committed in `livekit-config.yaml` by `3d6789b` (2026-06-08) was public for
+five months. It was rotated on 2026-11-21 and stays in git history, so it must never come back.
+
+Template ships dev defaults (`LIVEKIT_API_KEY=devkey`, `LIVEKIT_API_SECRET=1234...`), and defines
+both names twice (`.env.template:32-33` and `:274-275`). Compose uses the last definition; the
+rotation script replaces every uncommented one.
 
 ---
 

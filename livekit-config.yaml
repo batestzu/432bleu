@@ -20,8 +20,11 @@ redis:
     username: ""
     password: ""
     db: 2
-keys:
-    APIace023fb15e2273c: zsybDsXtV1TIx1trff4gM3ppbLSyqPTqLcTxPAwd
+# keys: deliberately NOT in this file (it is in a public repo). LiveKit reads its
+# API key pair from the LIVEKIT_KEYS environment variable, which
+# docker-compose.livekit.yaml builds from LIVEKIT_API_KEY / LIVEKIT_API_SECRET in .env,
+# the same two values back uses. Rotate with scripts/vps/rotate_livekit_keys.py.
+# The pair committed here in 3d6789b (2026-06-08) is burned: rotated 2026-11-21.
 logging:
   json: false
   #level: debug

@@ -4,6 +4,11 @@ services:
     command: --config /etc/livekit/config.yaml
     network_mode: host
     restart: unless-stopped
+    environment:
+      # The API key pair comes from .env, the same two values back reads below, so
+      # LiveKit and back can't disagree. Not in livekit-config.yaml: that file is public.
+      # ":?" makes compose refuse to start rather than run LiveKit with an empty key.
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?set in .env}: ${LIVEKIT_API_SECRET:?set in .env}"
     volumes:
       - ./livekit-config.yaml:/etc/livekit/config.yaml
       - /var/lib/caddy/.local/share/caddy/certificates/acme-v02.api.letsencrypt.org-directory/turn.432bleu.com:/etc/caddy-certs:ro
