@@ -14,6 +14,8 @@ What it does:
   songs     Finds where songs start and stop.
   split     Cuts the fixed show into per-song files (MP4 to share, DNxHR .mov for Resolve).
   check     Frame sheet around a moment (a clap, a first strum) for checking sync by eye.
+  checkobs  SAFETY, before doors: only the desk can reach the stream track; phones on their own tracks.
+  checktracks  SAFETY, on a 15 s test recording: the desk track has sound and no phone audio is in it.
 
 Needs: python3 with numpy (and Pillow for the card), ffmpeg/ffprobe on PATH.
 Run `432true.py <command> -h` for options. Sign convention everywhere: d > 0 means the sound
@@ -829,6 +831,164 @@ def cmd_check(a):
     print("432true: wrote %s  (labels = seconds after %.3f)" % (a.out, a.at))
 
 
+# ----------------------------------------------------------------------------- safety checks
+def _ini(text, section, key):
+    m = re.search(r"^\[%s\]\s*$(.*?)(?=^\[|\Z)" % re.escape(section), text, re.M | re.S)
+    if not m:
+        return None
+    k = re.search(r"^%s=(.*)$" % re.escape(key), m.group(1), re.M)
+    return k.group(1).strip() if k else None
+
+
+def cmd_checkobs(a):
+    """Read OBS's saved settings: only the desk may reach the stream track; phones on their own
+    recorded tracks, never monitored. Exit 1 on any FAIL."""
+    base = os.path.expanduser(a.obs_dir)
+    g = open(os.path.join(base, "global.ini")).read()
+    prof = re.search(r"^ProfileDir=(.*)$", g, re.M).group(1).strip()
+    coll = re.search(r"^SceneCollectionFile=(.*)$", g, re.M).group(1).strip()
+    ini = open(os.path.join(base, "basic", "profiles", prof, "basic.ini")).read()
+    d = json.load(open(os.path.join(base, "basic", "scenes", coll + ".json")))
+    out = []
+
+    def res(level, msg):
+        out.append((level, msg))
+    mode = _ini(ini, "Output", "Mode") or "Simple"
+    if mode != "Advanced":
+        res("WARN", "Output mode is %s: only Advanced mode records separate tracks" % mode)
+    st = int(_ini(ini, "AdvOut", "TrackIndex") or 1)
+    rec = int(_ini(ini, "AdvOut", "RecTracks") or 1)
+    sbit = 1 << (st - 1)
+    res("OK" if st == 1 else "FAIL", "stream sends track %d%s" % (st, "" if st == 1 else " (must be 1, the desk track)"))
+    rec_list = [i + 1 for i in range(6) if rec & (1 << i)]
+    res("OK" if rec & sbit else "FAIL", "recording writes tracks %s" % rec_list)
+    names = {i: _ini(ini, "AdvOut", "Track%dName" % i) for i in rec_list}
+    if any(names.values()):
+        res("INFO", "track names: " + ", ".join("%d=%s" % (i, n) for i, n in names.items() if n))
+    by = {s["name"]: s for s in d["sources"]}
+    aux = d.get("AuxAudioDevice1")
+    if not aux:
+        res("FAIL", "no Mic/Aux device set")
+    else:
+        dev = aux["settings"].get("device_id")
+        res("OK" if dev == a.desk else "FAIL", "Mic/Aux device = %s%s" % (dev, "" if dev == a.desk else " (must be %s, the desk)" % a.desk))
+        res("FAIL" if aux.get("muted") else "OK", "Mic/Aux is %s" % ("MUTED" if aux.get("muted") else "unmuted"))
+        mx = aux.get("mixers", 255)
+        res("OK" if mx & sbit else "FAIL", "desk on the stream track: %s" % ("yes" if mx & sbit else "NO"))
+        if mx & rec & ~sbit:
+            res("WARN", "desk is also on recorded track(s) %s (keep phone tracks phone-only)" %
+                [i + 1 for i in range(6) if mx & rec & ~sbit & (1 << i)])
+        res("INFO", "Mic/Aux Sync Offset %d ms" % round(aux.get("sync", 0) / 1e6))
+    # everything that can make sound while a camera scene is live
+    scre, fre = re.compile(a.scene_name), re.compile(a.feed_name)
+    seen = set()
+
+    def walk(name):
+        if name in seen or name not in by:
+            return
+        seen.add(name)
+        for it in by[name].get("settings", {}).get("items", []) or []:
+            walk(it["name"])
+    for nm in by:
+        if scre.match(nm):
+            walk(nm)
+    cands = [(n, by[n]) for n in sorted(seen) if not scre.match(n)]
+    for k in ("DesktopAudioDevice1", "DesktopAudioDevice2", "AuxAudioDevice2", "AuxAudioDevice3", "AuxAudioDevice4"):
+        if d.get(k):
+            cands.append((d[k]["name"] + " (global)", d[k]))
+    phone_tracks = {}
+    for n, s_ in cands:
+        mx, muted = s_.get("mixers", 0), s_.get("muted", False)
+        m = fre.match(n)
+        if mx & sbit and not muted:
+            res("FAIL", "%s is UNMUTED on the stream track: its sound would go out live and into the main recording" % n)
+        if m:
+            if muted:
+                res("WARN", "%s is muted: no phone track gets recorded (the stream is fine)" % n)
+            tr = [i + 1 for i in range(6) if mx & rec & ~sbit & (1 << i)]
+            if not muted:
+                if not tr:
+                    res("WARN", "%s is on no recorded track" % n)
+                elif len(tr) > 1:
+                    res("WARN", "%s is on several tracks %s" % (n, tr))
+                else:
+                    if tr[0] in phone_tracks:
+                        res("WARN", "%s shares track %d with %s" % (n, tr[0], phone_tracks[tr[0]]))
+                    phone_tracks[tr[0]] = n
+                    if not mx & sbit:
+                        res("OK", "%s -> track %d only" % (n, tr[0]))
+            if s_.get("monitoring_type", 0) != 0:
+                res("FAIL", "%s has audio MONITORING on: OBS plays it out of the monitor device, which can reach the desk" % n)
+            for f in s_.get("filters", []) or []:
+                if f.get("id") == "async_delay_filter":
+                    res("INFO", "%s Video Delay (Async) %s ms" % (n, f.get("settings", {}).get("delay_ms")))
+    width = max(len(l) for l, _ in out)
+    for l, msg in out:
+        print("  %-*s  %s" % (width, l, msg))
+    nf = sum(1 for l, _ in out if l == "FAIL")
+    print("\n  %s" % ("PASS: only the desk can reach the stream." if not nf else
+                       "%d FAIL: fix these in OBS before going live." % nf))
+    print("  (OBS saves its settings a moment after a change. If you just changed something, wait a few seconds or restart OBS.)")
+    sys.exit(1 if nf else 0)
+
+
+def cmd_checktracks(a):
+    """On a real (test) recording: the desk track has sound, and no phone's audio is inside it."""
+    info = probe(a.recording)
+    n = info["naudio"]
+    j = json.loads(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
+                                   "stream=index:stream_tags=title", "-of", "json", a.recording],
+                                  capture_output=True, text=True).stdout)
+    titles = [s.get("tags", {}).get("title", "") for s in j["streams"]]
+    SR = 48000
+
+    def track(k):
+        return np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-ss", str(a.start), "-i", a.recording,
+                                             "-t", str(a.seconds), "-map", "0:a:%d" % k, "-ac", "1", "-ar", str(SR),
+                                             "-f", "f32le", "-"], capture_output=True).stdout, np.float32)
+    fails = 0
+    tr = [track(k) for k in range(n)]
+    for k, x in enumerate(tr):
+        lv = 10 * np.log10(np.mean(x.astype(np.float64) ** 2) + 1e-12)
+        silent = lv < -60
+        lab = "FAIL" if (k == 0 and silent) else ("WARN" if silent else "OK")
+        fails += lab == "FAIL"
+        print("  %-4s  track %d %-26s level %6.1f dBFS%s" % (lab, k + 1, "(%s)" % titles[k] if titles[k] else "", lv,
+              "  <- SILENT" if silent else ""))
+    if n < 2:
+        print("  INFO  only one audio track: nothing to cross-check")
+
+    def whiten(x):
+        # flatten the long-term spectrum (and drop < 100 Hz): a digital copy then shows up as one
+        # sharp spike at exactly zero offset; two different mics hearing the same room can't do that
+        X = np.fft.rfft(x - x.mean())
+        mag = np.abs(X)
+        k = max(1, int(len(X) * 50 / (SR / 2)))           # smooth over ~50 Hz
+        env = np.convolve(mag, np.ones(k) / k, mode="same") + 1e-9
+        W = X / env
+        W[: int(len(X) * 100 / (SR / 2))] = 0
+        return W
+    if n >= 2 and len(tr[0]):
+        for k in range(1, n):
+            m = min(len(tr[0]), len(tr[k]))
+            Xw, Yw = whiten(tr[0][:m]), whiten(tr[k][:m])
+            cc = np.fft.irfft(Xw * np.conj(Yw), m)
+            cc /= np.sqrt((np.abs(Xw) ** 2).sum() * (np.abs(Yw) ** 2).sum()) / m + 1e-12
+            L = min(int(0.5 * SR), m // 2 - 1)
+            cc = np.concatenate([cc[-L:], cc[:L + 1]])
+            lags = np.arange(-L, L + 1)
+            r0 = np.abs(cc[np.abs(lags) <= 1]).max()
+            null = cc[np.abs(lags) > int(0.001 * SR)]
+            sd = 1.4826 * np.median(np.abs(null - np.median(null)))      # robust spread
+            z = r0 / (sd + 1e-12)
+            leak = z > 12
+            fails += leak
+            print("  %-4s  track %d's sound inside track 1: %s (spike %.4f, %.0fx the background)" %
+                  ("FAIL" if leak else "OK", k + 1, "YES - the same audio is in both tracks (a phone in the desk/stream track, or the desk on a phone track)" if leak else "no", r0, z))
+    print("\n  %s" % ("PASS" if not fails else "%d FAIL" % fails))
+    sys.exit(1 if fails else 0)
+
+
 # ----------------------------------------------------------------------------- CLI
 def main():
     ap = argparse.ArgumentParser(prog="432true", description=__doc__.split("\n\n")[0])
@@ -889,6 +1049,19 @@ def main():
     c.add_argument("--crop", help="w,h,x,y crop of the source")
     c.add_argument("--out", default="432true-check.jpg")
     c.set_defaults(fn=cmd_check)
+
+    o = sp.add_parser("checkobs", help="SAFETY: only the desk can reach the stream; phones on their own tracks")
+    o.add_argument("--obs-dir", default="~/.config/obs-studio")
+    o.add_argument("--desk", default="ui24_main", help="the desk's audio device name (default ui24_main)")
+    o.add_argument("--scene-name", default=r"^iPhone Cam \d$", help="regex: camera scene names")
+    o.add_argument("--feed-name", default=r"^iPhone (\d) feed$", help="regex: phone feed source names")
+    o.set_defaults(fn=cmd_checkobs)
+
+    k = sp.add_parser("checktracks", help="SAFETY: on a test recording, no phone audio inside the desk track")
+    k.add_argument("recording")
+    k.add_argument("--start", type=float, default=0.0)
+    k.add_argument("--seconds", type=float, default=60.0)
+    k.set_defaults(fn=cmd_checktracks)
 
     a = ap.parse_args()
     if a.cmd == "split" and not (a.mp4 or a.resolve):

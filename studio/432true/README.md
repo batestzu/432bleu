@@ -84,16 +84,37 @@ audio match, exact and in seconds of compute:
 python3 $T measure "$REC" --tracks --out offsets.json    # then 'fix' as usual (still needs --obs-log for the cuts)
 ```
 
-OBS setup (once):
-1. Settings → Output → Recording: tick audio tracks **1, 2, 3**. Streaming stays on track 1.
+OBS setup (done on Zoltan 2026-11-21, backups `*.pre-phonetracks-20261121-152108`):
+1. Settings → Output → Recording: audio tracks **1, 2, 3** (`RecTracks=7`). Streaming: **track 1**.
+   Track names: 1 = Desk (Soundcraft), 2 = Phone 1 mic (edit only), 3 = Phone 2 mic (edit only).
 2. Edit → Advanced Audio Properties:
-   - `Mic/Aux` (the desk) → track 1 only.
-   - `iPhone 1 feed` → **track 2 only**, unmuted.
-   - `iPhone 2 feed` → **track 3 only**, unmuted.
-   Set monitoring off on both feeds.
-3. A source only outputs audio while it's in the live scene. Add **both** phone feeds to **both**
-   camera scenes, with the other phone's feed hidden behind the main picture (same size, lower in the
-   list, but visible). Then both tracks run all show.
+   - `Mic/Aux` (`ui24_main`, the desk): **track 1 only**.
+   - `iPhone 1 feed`: unmuted, **track 2 only**, monitoring off.
+   - `iPhone 2 feed`: unmuted, **track 3 only**, monitoring off.
+   - `soundcraft` and both Desktop Audio: muted **and on no tracks**, so an accidental unmute goes
+     nowhere.
+3. A phone's audio is only recorded while its camera scene is live. That's exactly when it's needed
+   to sync that camera.
+
+### Safety: the phone mics must never reach the stream
+
+Two checks, both of which exit with an error on a problem:
+
+```sh
+python3 $T checkobs                   # before doors, with OBS's settings saved
+python3 $T checktracks test.mkv       # on a 15-second test recording
+```
+
+- `checkobs` reads OBS's saved settings. It FAILs if the stream isn't track 1, if Mic/Aux isn't
+  `ui24_main` or is muted, if any unmuted source in the camera scenes (or a global device) is on the
+  stream track, or if a phone feed has monitoring on. Monitoring could play it into the desk. Tested
+  by breaking six copies of the settings: phone also on track 1, Mic/Aux on Default, monitoring on,
+  `soundcraft` unmuted, stream on track 2, desk muted. Each one fails.
+- `checktracks` looks at the actual audio. It FAILs if the desk track is silent, or if a phone track's
+  sound is inside track 1. Each track's spectrum is whitened first, so a digital copy shows up as one
+  sharp spike at exactly zero offset, which two microphones in the same room can't produce. On test
+  files it caught leaks at −10, −26 and −40 dB (209×, 140× and 54× the background; the threshold is
+  12×). It didn't false-alarm on a phone mic aligned to 15 ms or 1 ms (3× and 2×).
 
 Synthetic test (show audio delayed 0.80 s on track 2; 1.50 s on track 3, changing to 0.40 s at 2:00):
 `measure --tracks` returned +0.80, +1.50, +0.40, with the change placed at 1:59.
