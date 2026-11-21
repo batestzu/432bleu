@@ -44,22 +44,27 @@ jwt_config:
   algorithm: "HS256"
   subject_claim: "matrixUserId"
 
-oidc_providers:
-  - idp_id: oidc-server-mock
-    idp_name: OIDC Server Mock
-    issuer: "http://oidc.workadventure.localhost"
-    skip_verification: true
-    client_id: "authorization-code-client-id"
-    client_secret: "authorization-code-client-secret"
-    scopes: [ "openid", "email", "profile" ]
+# oidc_providers: disabled 2026-11-21. The only provider was upstream's dev "OIDC Server Mock",
+# which no 432 Bleu login uses: fans sign in to chat by JWT (jwt_config above), and the
+# pusher's admin by password. Synapse checks every OIDC provider at startup, so with the
+# mock stopped (it has no restart policy) synapse crash-looped (2026-09-19 and 2026-11-21).
+# When Matrix goes live, add the box office as the provider instead (see OIDC-PLAN.md).
+#oidc_providers:
+#  - idp_id: oidc-server-mock
+#    idp_name: OIDC Server Mock
+#    issuer: "http://oidc.workadventure.localhost"
+#    skip_verification: true
+#    client_id: "authorization-code-client-id"
+#    client_secret: "authorization-code-client-secret"
+#    scopes: [ "openid", "email", "profile" ]
 
-    user_profile_method: "userinfo_endpoint"
-    user_mapping_provider:
-      config:
-        localpart_template: "{{ user.email.split('@')[0] }}"
-        #localpart_template: "{{ user.preferred_username }}"
-        display_name_template: "{{ user.name }}"
-        email_template: "{{ user.email }}"
+#    user_profile_method: "userinfo_endpoint"
+#    user_mapping_provider:
+#      config:
+#        localpart_template: "{{ user.email.split('@')[0] }}"
+#        #localpart_template: "{{ user.preferred_username }}"
+#        display_name_template: "{{ user.name }}"
+#        email_template: "{{ user.email }}"
 #  - idp_id: workadventure-admin
 #    idp_name: WorkAdventure Admin
 #    issuer: "http://member.workadventure.localhost"
