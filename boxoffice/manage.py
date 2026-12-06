@@ -525,7 +525,8 @@ def deactivate_membership_tier(tier_id):
 def list_tickets(email):
     db = SessionLocal()
     try:
-        tickets = db.query(Ticket).filter(Ticket.email == email).order_by(Ticket.created_at.desc()).all()
+        tickets = (db.query(Ticket).filter(func.lower(Ticket.email) == email.strip().lower())
+                   .order_by(Ticket.created_at.desc()).all())
         if not tickets:
             print(f"No tickets found for {email}")
             return

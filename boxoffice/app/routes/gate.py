@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from ..database import get_db
 from ..limiter import limiter
@@ -84,9 +85,10 @@ def find_access_code(db: Session, email: str):
     Membership wins over a ticket — it outlives any single event.
     """
     now = datetime.now(timezone.utc)
+    email = email.lower()
     memberships = (
         db.query(Membership)
-        .filter(Membership.email == email, Membership.status.in_(MEMBERSHIP_ACTIVE_STATUSES))
+        .filter(func.lower(Membership.email) == email, Membership.status.in_(MEMBERSHIP_ACTIVE_STATUSES))
         .order_by(Membership.created_at.desc())
         .all()
     )
@@ -94,7 +96,7 @@ def find_access_code(db: Session, email: str):
         if membership_admits(membership, now):
             return membership.code, "membership"
 
-    tickets = db.query(Ticket).filter(Ticket.email == email).all()
+    tickets = db.query(Ticket).filter(func.lower(Ticket.email) == email).all()
     for ticket in tickets:
         if not ticket.tier or not ticket.tier.event:
             continue

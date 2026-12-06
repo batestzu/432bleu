@@ -1,7 +1,21 @@
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, JSON
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import relationship, validates
 from datetime import datetime, timezone
 from .database import Base
+
+
+def normalize_email(value):
+    """Emails are stored lowercased. Login lowercases what people type, and phone
+    keyboards capitalise the first letter at checkout, so a ticket bought as
+    "Fan@x.com" was invisible to the login for "fan@x.com" (code review 2026-11-16,
+    finding 7). Lookups also compare with lower() for rows written before this."""
+    return value.strip().lower() if isinstance(value, str) else value
+
+
+class _LowercaseEmail:
+    @validates("email")
+    def _lowercase_email(self, _key, value):
+        return normalize_email(value)
 
 
 class Event(Base):
@@ -43,7 +57,7 @@ class MembershipTier(Base):
     memberships = relationship("Membership", back_populates="tier")
 
 
-class Membership(Base):
+class Membership(_LowercaseEmail, Base):
     __tablename__ = "memberships"
     id = Column(Integer, primary_key=True)
     tier_id = Column(Integer, ForeignKey("membership_tiers.id"), nullable=False)
@@ -59,7 +73,7 @@ class Membership(Base):
     tier = relationship("MembershipTier", back_populates="memberships")
 
 
-class CryptoOrder(Base):
+class CryptoOrder(_LowercaseEmail, Base):
     __tablename__ = "crypto_orders"
     id = Column(Integer, primary_key=True)
     order_id = Column(String, unique=True, nullable=False, index=True)
@@ -75,7 +89,7 @@ class CryptoOrder(Base):
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
-class Ticket(Base):
+class Ticket(_LowercaseEmail, Base):
     __tablename__ = "tickets"
     id = Column(Integer, primary_key=True)
     event_id = Column(Integer, ForeignKey("events.id"), nullable=False)

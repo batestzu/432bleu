@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..database import get_db
@@ -143,9 +144,10 @@ def room_pass(response: Response, email: str = Depends(get_current_email), db: S
 @limiter.limit("5/minute")
 def export_data(request: Request, email: str = Depends(get_current_email), db: Session = Depends(get_db)):
     """GDPR Art. 15/20: everything we hold about the logged-in email, as JSON."""
-    tickets = db.query(Ticket).filter(Ticket.email == email).all()
-    memberships = db.query(Membership).filter(Membership.email == email).all()
-    crypto_orders = db.query(CryptoOrder).filter(CryptoOrder.email == email).all()
+    email = email.lower()
+    tickets = db.query(Ticket).filter(func.lower(Ticket.email) == email).all()
+    memberships = db.query(Membership).filter(func.lower(Membership.email) == email).all()
+    crypto_orders = db.query(CryptoOrder).filter(func.lower(CryptoOrder.email) == email).all()
 
     return {
         "email": email,
@@ -201,8 +203,9 @@ def delete_account(request: Request, email: str = Depends(get_current_email), db
     email while Stripe keeps billing would orphan the subscription. Cancel via
     the billing portal first.
     """
+    email = email.lower()
     billing = db.query(Membership).filter(
-        Membership.email == email,
+        func.lower(Membership.email) == email,
         Membership.status.in_(["active", "past_due"]),
     ).count()
     if billing:
@@ -211,13 +214,13 @@ def delete_account(request: Request, email: str = Depends(get_current_email), db
             detail="You have an active membership. Cancel it in the billing portal first, then delete your account.",
         )
 
-    db.query(Ticket).filter(Ticket.email == email).update(
+    db.query(Ticket).filter(func.lower(Ticket.email) == email).update(
         {Ticket.email: ANONYMIZED_EMAIL, Ticket.name: ""}, synchronize_session=False
     )
-    db.query(Membership).filter(Membership.email == email).update(
+    db.query(Membership).filter(func.lower(Membership.email) == email).update(
         {Membership.email: ANONYMIZED_EMAIL, Membership.name: ""}, synchronize_session=False
     )
-    db.query(CryptoOrder).filter(CryptoOrder.email == email).update(
+    db.query(CryptoOrder).filter(func.lower(CryptoOrder.email) == email).update(
         {CryptoOrder.email: ANONYMIZED_EMAIL, CryptoOrder.name: ""}, synchronize_session=False
     )
     db.query(LoginToken).filter(LoginToken.email == email).delete(synchronize_session=False)
