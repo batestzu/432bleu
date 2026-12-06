@@ -23,13 +23,18 @@ class _RedactTokens(logging.Filter):
     """Uvicorn's access log prints full request paths, and two of ours carry live
     credentials in the query string: the magic link (/api/auth/verify?token=) and gate
     checks, which inherit ?token=<WorkAdventure login JWT> from the page Caddy is asking
-    about. Mask the value and keep the line."""
+    about. Mask the value and keep the line.
+
+    It also drops the client address. Since uvicorn trusts the proxies' X-Forwarded-For
+    (see the Dockerfile), that is the visitor's real IP, and the privacy page promises
+    IPs are only "processed transiently to rate-limit". Docker keeps container logs
+    indefinitely, so writing them here would break that promise."""
     _TOKEN = re.compile(r"(token=)[^&\s]+")
 
     def filter(self, record):
         if isinstance(record.args, tuple) and len(record.args) == 5:
-            client, method, path, version, status = record.args
-            record.args = (client, method, self._TOKEN.sub(r"\1REDACTED", str(path)), version, status)
+            _client, method, path, version, status = record.args
+            record.args = ("-", method, self._TOKEN.sub(r"\1REDACTED", str(path)), version, status)
         return True
 
 
