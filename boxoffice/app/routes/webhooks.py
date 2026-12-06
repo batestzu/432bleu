@@ -126,6 +126,18 @@ def _handle_subscription_deleted(db: Session, subscription):
     db.commit()
 
 
+async def raw_body(request: Request) -> bytes:
+    """The undecoded request body, for signature checks.
+
+    The webhook handlers themselves are plain `def` on purpose. They make blocking
+    calls (the database, stripe.Subscription.retrieve, a SendGrid send), and in an
+    `async def` those ran on the event loop: while one webhook waited on SendGrid,
+    the box office answered nothing else, Caddy's gate checks included, and
+    purchases cluster at doors (code review 2026-11-16, finding 8). FastAPI runs a
+    `def` endpoint in its thread pool; only reading the body needs to be async."""
+    return await request.body()
+
+
 def _verify_nowpayments_sig(payload: bytes, sig: str) -> bool:
     if not NOWPAYMENTS_IPN_SECRET or not sig:
         return False
@@ -175,8 +187,7 @@ def _handle_crypto_ticket_finished(db: Session, order: CryptoOrder):
 
 
 @router.post("/webhooks/nowpayments")
-async def nowpayments_webhook(request: Request, db: Session = Depends(get_db)):
-    payload = await request.body()
+def nowpayments_webhook(request: Request, payload: bytes = Depends(raw_body), db: Session = Depends(get_db)):
     sig = request.headers.get("x-nowpayments-sig", "")
 
     if not _verify_nowpayments_sig(payload, sig):
@@ -203,8 +214,7 @@ async def nowpayments_webhook(request: Request, db: Session = Depends(get_db)):
 
 
 @router.post("/webhooks/stripe")
-async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
-    payload = await request.body()
+def stripe_webhook(request: Request, payload: bytes = Depends(raw_body), db: Session = Depends(get_db)):
     sig = request.headers.get("stripe-signature", "")
 
     try:

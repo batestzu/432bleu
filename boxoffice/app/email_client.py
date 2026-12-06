@@ -7,6 +7,19 @@ SENDGRID_API_KEY = os.getenv("SENDGRID_API_KEY", "")
 FROM_EMAIL = os.getenv("FROM_EMAIL", "tickets@432bleu.com")
 PLAY_URL = os.getenv("PLAY_URL", "https://play.432bleu.com")
 
+# A send that hangs must not hold a worker forever. python_http_client has no
+# timeout by default; 10 s is far beyond SendGrid's normal answer (well under 1 s).
+SENDGRID_TIMEOUT_SECONDS = 10
+
+
+def _send(message) -> None:
+    client = SendGridAPIClient(SENDGRID_API_KEY)
+    # Read per request by python_http_client (Client._make_request), so setting it
+    # after construction takes effect.
+    client.client.timeout = SENDGRID_TIMEOUT_SECONDS
+    client.send(message)
+
+
 # Where a ticket/membership holder is actually sent. PLAY_URL is the bare origin;
 # the room itself is a map path (.wam, not .tmj) and landing on the origin drops
 # people at the default room instead of the concert.
@@ -57,7 +70,7 @@ def send_ticket_email(
         subject=f"Your ticket — {safe_event} | 432 BLEU",
         html_content=body,
     )
-    SendGridAPIClient(SENDGRID_API_KEY).send(message)
+    _send(message)
 
 
 def send_membership_email(
@@ -100,7 +113,7 @@ def send_membership_email(
         subject=f"Your membership — 432 BLEU",
         html_content=body,
     )
-    SendGridAPIClient(SENDGRID_API_KEY).send(message)
+    _send(message)
 
 
 def send_login_email(to_email: str, link: str) -> None:
@@ -134,4 +147,4 @@ def send_login_email(to_email: str, link: str) -> None:
         subject="Your login link — 432 BLEU",
         html_content=body,
     )
-    SendGridAPIClient(SENDGRID_API_KEY).send(message)
+    _send(message)
