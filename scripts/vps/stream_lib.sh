@@ -207,6 +207,17 @@ sys.exit(0 if any("/live.mp3" in (x.get("listenurl") or "") for x in s) else 1)
 ' 2>/dev/null
 }
 
+# bed_silent — 0 when the house loop's audio leg SHOULD be on /live.mp3 and isn't:
+# Icecast is configured, no loop audio leg is running, and nothing is mounted.
+# "Nothing is mounted" keeps it from ever fighting another source (a show's relay,
+# a manual test) for the one mount. Checks the cheap process table first, so
+# Icecast is only asked when the leg is actually missing.
+bed_silent() {
+    [ -n "${ICECAST_SOURCE_PASSWORD:-}" ] || return 1
+    pids_matching "$PAT_LOOP_AUDIO" >/dev/null && return 1
+    ! icecast_has_source
+}
+
 wait_icecast_source() {
     local timeout=${1:-15} deadline
     deadline=$(( $(date +%s) + timeout ))

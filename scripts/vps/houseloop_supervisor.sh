@@ -36,11 +36,18 @@
 
 set -u
 
-source /home/vspot/owncast.conf
-source /home/vspot/stream_lib.sh
+# VSPOT_HOME is unset in production (default /home/vspot); the tests point it at
+# a temp directory.
+source "${VSPOT_HOME:-/home/vspot}/owncast.conf"
+source "${VSPOT_HOME:-/home/vspot}/stream_lib.sh"
 
 LOG=$VSPOT_HOME/loop.log
 INTERVAL=${HOUSELOOP_INTERVAL:-3}
+# A lone dead audio leg is retried at most this often. Each try holds the stream
+# lock for up to ~15 s, and a performer going live waits on that lock; if Icecast
+# itself is down, retrying every tick would sit on it.
+AUDIO_RETRY=${HOUSELOOP_AUDIO_RETRY:-60}
+last_audio_try=0
 LOCK=$VSPOT_HOME/stream.lock
 
 # Our own cgroup path. Loop legs must live here; any leg outside it was started
@@ -109,6 +116,16 @@ while :; do
             run_start_loop \
                 && slog "$LOG" "supervisor: house loop re-homed into $MY_CG" \
                 || slog "$LOG" "supervisor: ERROR re-home failed, will retry"
+
+        elif [ $(( $(date +%s) - last_audio_try )) -ge "$AUDIO_RETRY" ] && bed_silent; then
+            # Video is up but the audio leg is gone and nothing holds /live.mp3: the
+            # venue is silent (an Icecast restart is enough to cause it). Until
+            # 2026-12 nothing noticed until the next show (code review 2026-11-16, #9).
+            last_audio_try=$(date +%s)
+            slog "$LOG" "supervisor: loop video up but the bed is SILENT (no audio leg, nothing on /live.mp3), restarting audio"
+            AUDIO_ATTEMPTS=1 STREAM_LOCK_HELD=1 "$VSPOT_HOME/start_loop.sh" --audio-only >/dev/null 2>&1 \
+                && slog "$LOG" "supervisor: loop audio back on /live.mp3" \
+                || slog "$LOG" "supervisor: ERROR loop audio did not mount, next try in ${AUDIO_RETRY}s"
         fi
 
         flock -u 9
