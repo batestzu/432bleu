@@ -1,0 +1,6 @@
+# Tests run from a bind mount (./test.sh), never from the image.
+tests/
+test.sh
+requirements-dev.txt
+__pycache__/
+**/__pycache__/

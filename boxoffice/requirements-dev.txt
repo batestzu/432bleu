@@ -1,0 +1,4 @@
+# Test-only dependencies. Not installed in the production image; ./test.sh adds
+# them inside a throwaway container.
+pytest==8.3.3
+httpx==0.27.2
