@@ -55,7 +55,8 @@ count(){ pids_matching "$1" | wc -l; }
 reset() {
     [ -f "$T/spawned" ] && kill -9 $(cat "$T/spawned") 2>/dev/null
     cat "$T/loop.log" >> "$T/all_runs.log" 2>/dev/null
-    rm -f "$T/spawned" "$T/start_loop.called" "$T/loop.log" "$T/last_publish"
+    cat "$T/relay.log" >> "$T/all_runs.log" 2>/dev/null
+    rm -f "$T/spawned" "$T/start_loop.called" "$T/loop.log" "$T/last_publish" "$T/relay.log"
     sleep 0.3
 }
 trap 'reset; rm -rf "$T"' EXIT
@@ -141,6 +142,23 @@ check "exit code" "$rc" 0
 check "no loop started" "$(count "$PAT_LOOP_VIDEO")" 0
 if [ -f "$T/start_loop.called" ]; then bad "fallback ran anyway"; else ok "no fallback"; fi
 grep -q "OBS came back before the loop started" "$T/loop.log" && ok "logged it" || bad "no line in log"
+
+echo "== 7. on_publish refuses a wrong key and leaves the house loop alone"
+reset; spawn "$LOOP_VIDEO"
+bash "$HERE/on_publish.sh" WRONGkeyWRONGkeyWRONGkey >/dev/null 2>&1; rc=$?
+check "exit 1" "$rc" 1
+grep -q "REFUSED unknown stream key" "$T/relay.log" && ok "logged the refusal" || bad "no refusal logged"
+check "loop still up" "$(count "$PAT_LOOP_VIDEO")" 1
+
+echo "== 8. on_publish with NO key configured fails CLOSED (it used to wave every key through)"
+reset; spawn "$LOOP_VIDEO"; cp "$T/owncast.conf" "$T/owncast.conf.keep"
+printf 'STREAM_KEY=\nOWNCAST_RTMP=rtmp://127.0.0.1:9/live\n' > "$T/owncast.conf"
+bash "$HERE/on_publish.sh" anyKeyAtAllanyKeyAtAll >/dev/null 2>&1; rc=$?
+mv "$T/owncast.conf.keep" "$T/owncast.conf"
+check "exit 1" "$rc" 1
+grep -q "STREAM_KEY is empty" "$T/relay.log" && ok "said why, loudly" || bad "no reason logged"
+check "loop still up (publisher not relayed)" "$(count "$PAT_LOOP_VIDEO")" 1
+if grep -q "anyKeyAtAll" "$T/relay.log"; then bad "logged the offered key"; else ok "offered key not logged"; fi
 
 echo "== no scenario wrote the real key to any log"
 cat "$T/loop.log" >> "$T/all_runs.log" 2>/dev/null

@@ -8,8 +8,9 @@
 # three-second liveness check, and this script logged "relay running" for the
 # whole event while the audience watched the house loop. See stream_lib.sh.
 
-source /home/vspot/owncast.conf
-source /home/vspot/stream_lib.sh
+VSPOT_HOME=${VSPOT_HOME:-/home/vspot}
+source "$VSPOT_HOME/owncast.conf"
+source "$VSPOT_HOME/stream_lib.sh"
 
 INCOMING=$1
 LOG=$VSPOT_HOME/relay.log
@@ -21,7 +22,18 @@ slog "$LOG" "publish started (key #$(key_tag "$INCOMING"))"
 # Refuse unknown stream keys. nginx-rtmp's exec_publish cannot reject the TCP
 # publisher itself, but exiting here means an unknown key is never relayed to
 # Owncast or Icecast — the house loop just keeps playing over it.
-if [ -n "${STREAM_KEY:-}" ] && [ "$INCOMING" != "$STREAM_KEY" ]; then
+#
+# Fail CLOSED when no key is configured. This used to read
+# `[ -n "$STREAM_KEY" ] && [ "$INCOMING" != "$STREAM_KEY" ]`, so an empty key let
+# EVERY key through: in 2026-09 a pasted key containing `|` broke the sed that
+# wrote owncast.conf, and the check silently switched itself off (code review
+# 2026-11-16, finding 13). With no key the house loop can't reach Owncast either,
+# so refusing costs nothing that wasn't already broken.
+if [ -z "${STREAM_KEY:-}" ]; then
+    slog "$LOG" "REFUSED publish: STREAM_KEY is empty or missing in owncast.conf, so no show can go live until it is fixed (see SECRETS.md)"
+    exit 1
+fi
+if [ "$INCOMING" != "$STREAM_KEY" ]; then
     slog "$LOG" "REFUSED unknown stream key (#$(key_tag "$INCOMING"), ${#INCOMING} chars)"
     exit 1
 fi
