@@ -71,6 +71,11 @@ owncast.432bleu.com {
 }
 
 boxoffice.432bleu.com {
+    # /api/gate/check is Caddy's own question to the box office: the forward_auth in
+    # the play block dials localhost:8080 directly and never passes through here. From
+    # outside it was an unlimited code-guessing oracle (code review 2026-11-16, #4).
+    @gate_check path /api/gate/check /api/gate/check/*
+    respond @gate_check 404
     reverse_proxy localhost:8080
 }
 
