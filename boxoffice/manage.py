@@ -2,8 +2,8 @@
 """
 432 BLEU Box Office — management CLI
 Usage:
-  python manage.py create-event "Show Name" 2026-07-04 "Optional description" ["2026-07-04 20:00"]
-  python manage.py set-date <event-id> "2026-07-04"
+  python manage.py create-event "Show Name" "2026-07-04 20:30" "Optional description" ["2026-07-04 20:00"]
+  python manage.py set-date <event-id> "2026-07-04"      (keeps the show's clock time)
   python manage.py set-doors-time <event-id> "2026-07-04 20:00"
   python manage.py set-times <event-id> <show HH:MM> [doors HH:MM]
   python manage.py list-events
@@ -66,7 +66,18 @@ DEFAULT_TIERS = {
 }
 
 
+def _has_clock_time(date_str):
+    return any(sep in date_str.strip() for sep in (" ", "T"))
+
+
 def create_event(name, date_str, description="", doors_str=None):
+    # A date alone is stored as midnight, and tickets stop working 4 hours after the
+    # stored show time, so every ticket for that show would die at 4:00 AM on show day
+    # (code review 2026-11-16, finding 5). Make the time part of creating the show.
+    if not _has_clock_time(date_str):
+        print(f'Refusing: "{date_str}" has no show time, and a show at midnight locks its '
+              f'ticket holders out at 4 AM. Give it as "YYYY-MM-DD HH:MM" (venue time).')
+        return
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
@@ -94,7 +105,9 @@ def list_events():
             return
         for e in events:
             status = "active" if e.is_active else "inactive"
-            print(f"  #{e.id}  [{status}]  {e.name}  —  {e.date.strftime('%Y-%m-%d')}")
+            warn = ("   ⚠ show time is MIDNIGHT: tickets die at 4 AM, run set-times"
+                    if e.is_active and e.date.time() == datetime.min.time() else "")
+            print(f"  #{e.id}  [{status}]  {e.name}  —  {e.date.strftime('%Y-%m-%d %H:%M')}{warn}")
     finally:
         db.close()
 
@@ -187,15 +200,28 @@ def entries_report(event_id):
 
 
 def set_event_date(event_id, date_str):
+    """Move a show to another day, keeping its show and doors clock times. It used to
+    replace the whole timestamp, so moving a 9 PM show reset it to midnight, and its
+    tickets then expired at 4 AM on show day. Times change with `set-times`."""
+    try:
+        day = datetime.strptime(date_str.strip(), "%Y-%m-%d").date()
+    except ValueError:
+        print(f'Refusing: "{date_str}" is not YYYY-MM-DD. To change the time, use set-times.')
+        return
     db = SessionLocal()
     try:
         event = db.query(Event).filter(Event.id == event_id).first()
         if not event:
             print("Event not found.")
             return
-        event.date = _parse_date(date_str)
+        old_show = event.date
+        event.date = datetime.combine(day, old_show.time())
+        if event.doors_time:
+            # Doors keep their offset from the show (they can fall on the day before).
+            event.doors_time = event.date - (old_show - event.doors_time)
         db.commit()
-        print(f"Event #{event_id} date set to {date_str}")
+        doors = f", doors {event.doors_time:%Y-%m-%d %H:%M}" if event.doors_time else ""
+        print(f"Event #{event_id} moved to {event.date:%Y-%m-%d %H:%M}{doors} (venue time)")
     finally:
         db.close()
 
@@ -617,7 +643,7 @@ if __name__ == "__main__":
         init_db()
     elif cmd == "create-event":
         if len(sys.argv) < 4:
-            print('Usage: python manage.py create-event "Name" YYYY-MM-DD ["description"] ["YYYY-MM-DD HH:MM doors"]')
+            print('Usage: python manage.py create-event "Name" "YYYY-MM-DD HH:MM" ["description"] ["YYYY-MM-DD HH:MM doors"]')
         else:
             create_event(sys.argv[2], sys.argv[3],
                          sys.argv[4] if len(sys.argv) > 4 else "",
