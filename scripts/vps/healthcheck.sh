@@ -29,8 +29,33 @@ check_http() {
 
 echo "[$(date '+%Y-%m-%d %H:%M:%S')] healthcheck"
 
-# 302 = gate redirect with no pass cookie; that is the healthy unauthenticated answer.
-check_http "play"      "https://play.432bleu.com/"             "200 302"
+# The ticket gate, checked as an outsider. Anything but a redirect to /enter is a
+# failure: an OPEN gate answers 200, which the old "200 302" check counted as healthy,
+# and the gate has been found open twice (2026-08-13, 2026-11-16 via /register + /ws/).
+# The websocket probe carries real handshake headers on purpose: on 2026-11-17 the gate
+# check itself went out as a websocket, got 403, and nobody could join for 10.5 h. That
+# outage answers an anonymous handshake with 403, not 302, so this line catches it too.
+WS_HEADERS=(--http1.1 -H 'Connection: Upgrade' -H 'Upgrade: websocket'
+            -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==')
+check_gate() {
+    local label=$1 path=$2; shift 2
+    local got
+    got=$(curl -s -o /dev/null --max-time 15 -w '%{http_code} %{redirect_url}' "$@" \
+          "https://play.432bleu.com$path" 2>/dev/null)
+    case "$got" in
+        "302 https://boxoffice.432bleu.com/enter") echo "  OK   $label (302 -> /enter)" ;;
+        *) echo "  FAIL $label (got '${got:-no answer}', want 302 -> /enter: GATE OPEN OR BROKEN)"
+           FAILED="$FAILED $label" ;;
+    esac
+}
+check_gate "gate-root"     "/"
+check_gate "gate-room"     "/~/concert.wam"
+check_gate "gate-register" "/register/~/concert.wam"
+check_gate "gate-ws"       "/ws/room" "${WS_HEADERS[@]}"
+
+# The gate answering says nothing about the venue app behind it (Caddy can 302 while
+# play is down). /map is outside the gate and served by play's pusher.
+check_http "play"      "https://play.432bleu.com/map?playUri=https://play.432bleu.com/~/concert.wam" "200"
 check_http "boxoffice" "https://boxoffice.432bleu.com/api/events" "200"
 check_http "owncast"   "https://owncast.432bleu.com/api/status"   "200"
 
