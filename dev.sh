@@ -35,6 +35,9 @@ write_lan_env() {
 BASE_DOMAIN=$d
 OIDC_REDIRECT_URIS=http://play.$d:8080/openid-callback
 MATRIX_PUBLIC_URI=http://matrix.$d:8080
+# The base compose file binds Traefik to loopback (production safety); the phone
+# needs it on the LAN.
+TRAEFIK_BIND=0.0.0.0
 EOF
     echo "$d"
 }

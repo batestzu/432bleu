@@ -5,7 +5,12 @@ services:
     expose:
       - "8080"
     ports:
-      - "8080:80"
+      # Loopback only: Caddy (on the host) is the one thing that should reach Traefik.
+      # The ticket gate lives in Caddy, so anyone who could reach this port directly
+      # would skip it, and Docker's published ports bypass ufw -- the Hetzner firewall
+      # was the only thing in the way (code review 2026-11-16, finding 12).
+      # The dev bench's phone mode sets TRAEFIK_BIND=0.0.0.0 so a phone can reach it.
+      - "${TRAEFIK_BIND:-127.0.0.1}:8080:80"
     command:
       - --api.insecure=true
       - --providers.docker
@@ -14,7 +19,7 @@ services:
       # Trust X-Forwarded-* from Caddy. Without this Traefik overwrites them from its
       # own (plain http) entryPoint, so map-storage's `trust proxy` sees scheme=http
       # and builds http:// WAM URLs that no longer match PUBLIC_MAP_STORAGE_URL.
-      # Safe: Traefik is only reachable via Caddy (8080:80 binds the host port).
+      # Safe: Traefik is only reachable via Caddy (port 8080 is bound to loopback).
       - --entryPoints.web.forwardedHeaders.insecure=true
       #- --log.level=DEBUG
     labels:
@@ -194,7 +199,9 @@ services:
       - "traefik.http.routers.play.service=play"
       - "traefik.http.services.play.loadbalancer.server.port=3000"
 
-      - "traefik.http.routers.play-ws.rule=Host(`${BASE_DOMAIN:-432bleu.com}`) || Host(`play.${BASE_DOMAIN:-432bleu.com}`) && PathPrefix(`/ws/`)"
+      # Brackets matter: && binds tighter than ||, so without them this matched every
+      # path on the bare domain, not just /ws/.
+      - "traefik.http.routers.play-ws.rule=(Host(`${BASE_DOMAIN:-432bleu.com}`) || Host(`play.${BASE_DOMAIN:-432bleu.com}`)) && PathPrefix(`/ws/`)"
       - "traefik.http.routers.play-ws.priority=2"
       - "traefik.http.routers.play-ws.service=play-ws"
       - "traefik.http.services.play-ws.loadbalancer.server.port=3001"
@@ -267,8 +274,6 @@ services:
     volumes:
       - .:/usr/src/app
     tmpfs: /tmp
-    ports:
-      - "9232:9229"
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.back.rule=Host(`api.workadventure.localhost`)"
@@ -306,8 +311,6 @@ services:
     volumes:
       - .:/usr/src/app
     tmpfs: /tmp
-    ports:
-      - "9233:9229"
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.map-storage.rule=Host(`mapstorage.${BASE_DOMAIN:-432bleu.com}`)"
