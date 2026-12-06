@@ -15,6 +15,7 @@ from ..email_client import send_login_email
 from ..session import set_session_cookie, clear_session_cookie, get_current_email
 from ..cookies import set_pass_cookie
 from .gate import find_access_code
+from .membership import billing_membership
 
 router = APIRouter()
 BOXOFFICE_DOMAIN = os.getenv("BOXOFFICE_DOMAIN", "https://432bleu.com")
@@ -116,6 +117,8 @@ def me(email: str = Depends(get_current_email), db: Session = Depends(get_db)):
         "email": email,
         "has_access": code is not None,
         "access_kind": kind,
+        # Shows "Manage subscription" on /account (the billing portal needs this login).
+        "has_billing": billing_membership(db, email) is not None,
         "play_url": PLAY_URL,
         "room_url": ROOM_URL,
     }

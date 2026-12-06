@@ -153,6 +153,7 @@
     <a class="enter-btn" id="get-ticket" href="/" style="display:none;">GET A TICKET</a>
     <div class="access-note" id="access-note"></div>
     <button class="logout-btn" onclick="logout()">LOG OUT</button>
+    <button class="data-btn" id="billing-btn" onclick="manageBilling()" style="display:none;">MANAGE SUBSCRIPTION</button>
     <button class="data-btn" onclick="exportData()">EXPORT MY DATA</button>
     <button class="data-btn danger" onclick="deleteAccount()">DELETE MY DATA</button>
     <div class="notice" id="notice"></div>
@@ -182,6 +183,7 @@
           document.getElementById('access-note').textContent =
             'NO ACTIVE MEMBERSHIP OR TICKET ON THIS ACCOUNT';
         }
+        if (data.has_billing) document.getElementById('billing-btn').style.display = 'block';
         document.getElementById('card').style.display = 'block';
       } catch {
         window.location.href = '/login';
@@ -202,6 +204,13 @@
         return;
       }
       window.location.href = (await res.json()).room_url || roomUrl;
+    }
+
+    async function manageBilling() {
+      const res = await fetch('/api/membership/portal', { method: 'POST' });
+      if (res.status === 401) { window.location.href = '/login'; return; }
+      if (!res.ok) { showNotice('Could not open billing — try again in a minute.'); return; }
+      window.location.href = (await res.json()).portal_url;
     }
 
     async function logout() {

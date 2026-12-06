@@ -357,8 +357,15 @@
       e.preventDefault();
       try {
         const res = await fetch('/api/membership/portal', { method: 'POST' });
+        if (res.status === 401) {
+          // Billing needs the emailed login link, not just an access code. /account
+          // sends a logged-out visitor to /login, and the link lands back on /account,
+          // where MANAGE SUBSCRIPTION lives.
+          window.location.href = '/account';
+          return;
+        }
         if (!res.ok) {
-          showError('No active membership found on this device.');
+          showError('No membership is billed to the account you are logged in with.');
           return;
         }
         const { portal_url } = await res.json();
