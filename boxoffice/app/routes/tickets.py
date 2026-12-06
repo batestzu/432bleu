@@ -1,12 +1,16 @@
 import logging
 import os
+from datetime import datetime, timedelta, timezone
 import stripe
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from ..database import get_db
 from ..limiter import limiter
-from ..models import Event, TicketTier, Ticket
+from ..models import Event, TicketTier, Ticket, normalize_email
+from ..venue_time import VENUE_TZ
+from .gate import TICKET_VALID_HOURS_AFTER_EVENT
 from ..code_gen import unique_code
 from ..email_client import send_ticket_email
 from ..cookies import set_pass_cookie
@@ -15,6 +19,17 @@ router = APIRouter()
 logger = logging.getLogger("boxoffice")
 stripe.api_key = os.getenv("STRIPE_SECRET_KEY", "")
 DOMAIN = os.getenv("BOXOFFICE_DOMAIN", "https://432bleu.com")
+
+
+def _require_on_sale(event):
+    """Refuse a sale for a deactivated show, or one whose tickets would already be
+    dead at the door. Sales DURING a show are normal (most tickets are bought after
+    doors), so the cut-off is when a ticket would stop working, not the start."""
+    if event is None or not event.is_active:
+        raise HTTPException(status_code=404, detail="This show isn't on sale")
+    ends = event.date.replace(tzinfo=VENUE_TZ) + timedelta(hours=TICKET_VALID_HOURS_AFTER_EVENT)
+    if datetime.now(timezone.utc) >= ends:
+        raise HTTPException(status_code=400, detail="This show has ended")
 
 
 class FreeTicketRequest(BaseModel):
@@ -45,11 +60,24 @@ def claim_free_ticket(request: Request, req: FreeTicketRequest, response: Respon
         raise HTTPException(status_code=400, detail="Pay What You Can requires a minimum $2 payment")
     if tier.price_cents > 0:
         raise HTTPException(status_code=400, detail="This tier requires payment")
+    event = db.query(Event).filter(Event.id == req.event_id).first()
+    _require_on_sale(event)
     if tier.capacity is not None and tier.sold >= tier.capacity:
         raise HTTPException(status_code=400, detail="Sold out")
+    # One free ticket per email per show. Without it a 10-seat free tier could be
+    # emptied in minutes from one address, and every claim mails our ticket email to
+    # whatever was typed (code review 2026-11-16, finding 11). Deliberately no code in
+    # the answer: handing back an existing code would give anyone a stranger's ticket.
+    already = db.query(Ticket).filter(
+        Ticket.event_id == req.event_id,
+        Ticket.amount_paid_cents == 0,
+        func.lower(Ticket.email) == normalize_email(req.email),
+    ).first()
+    if already:
+        raise HTTPException(status_code=409, detail="This email already has a free ticket for this show. "
+                                                    "Check your inbox (and spam) for the code.")
 
     code = unique_code(db, Ticket)
-    event = db.query(Event).filter(Event.id == req.event_id).first()
 
     ticket = Ticket(
         event_id=req.event_id,
@@ -89,14 +117,14 @@ def create_checkout(request: Request, req: CheckoutRequest, db: Session = Depend
     ).first()
     if not tier:
         raise HTTPException(status_code=404, detail="Tier not found")
+    event = db.query(Event).filter(Event.id == req.event_id).first()
+    _require_on_sale(event)
     if tier.capacity is not None and tier.sold >= tier.capacity:
         raise HTTPException(status_code=400, detail="Sold out")
 
     amount = req.amount_cents if tier.name == "PWYC" else tier.price_cents
     if amount < 200:
         raise HTTPException(status_code=400, detail="Minimum payment is $2.00")
-
-    event = db.query(Event).filter(Event.id == req.event_id).first()
 
     session = stripe.checkout.Session.create(
         payment_method_types=["card"],

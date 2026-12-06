@@ -8,6 +8,7 @@ from ..database import get_db
 from ..limiter import limiter
 from ..models import Event, TicketTier, CryptoOrder
 from ..cookies import set_pass_cookie
+from .tickets import _require_on_sale
 
 router = APIRouter()
 DOMAIN = os.getenv("BOXOFFICE_DOMAIN", "https://432bleu.com")
@@ -43,6 +44,8 @@ def create_crypto_checkout(request: Request, req: CryptoCheckoutRequest, db: Ses
     ).first()
     if not tier:
         raise HTTPException(status_code=404, detail="Tier not found")
+    event = db.query(Event).filter(Event.id == req.event_id).first()
+    _require_on_sale(event)
     if tier.capacity is not None and tier.sold >= tier.capacity:
         raise HTTPException(status_code=400, detail="Sold out")
 
@@ -52,7 +55,6 @@ def create_crypto_checkout(request: Request, req: CryptoCheckoutRequest, db: Ses
     if amount < 1000:
         raise HTTPException(status_code=400, detail="Crypto payments require a minimum of $10.00 due to BTC network limits. Please use card payment or enter a higher amount.")
 
-    event = db.query(Event).filter(Event.id == req.event_id).first()
     order_id = _unique_order_id(db)
 
     order = CryptoOrder(

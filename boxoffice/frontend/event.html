@@ -515,8 +515,10 @@
         } else {
           await startCheckout(selectedTier.price_cents);
         }
-      } catch {
-        showError('Something went wrong. Please try again.');
+      } catch (e) {
+        // Show the box office's own reason (sold out, already claimed, show ended)
+        // when it gave one; a validation error's detail is a list, not a sentence.
+        showError((e && e.message) || 'Something went wrong. Please try again.');
         btn.disabled = false;
         btn.textContent = 'GET TICKETS';
         updateBtn();
@@ -585,8 +587,8 @@
       });
 
       if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.detail);
+        const err = await res.json().catch(() => ({}));
+        throw new Error(typeof err.detail === 'string' ? err.detail : '');
       }
 
       window.location.href = '/success?free=1';
@@ -608,8 +610,8 @@
       });
 
       if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.detail);
+        const err = await res.json().catch(() => ({}));
+        throw new Error(typeof err.detail === 'string' ? err.detail : '');
       }
 
       const { checkout_url } = await res.json();
