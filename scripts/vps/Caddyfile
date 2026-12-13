@@ -97,3 +97,15 @@ mapstorage.432bleu.com {
 icecast.432bleu.com {
     reverse_proxy localhost:8005
 }
+
+# Hand-typed www. names (2026-12-12). DNS is a wildcard (*.432bleu.com), so these
+# already reached this box, but with no site block Caddy had no certificate for them
+# and refused the TLS handshake ("internal error"). Redirect each to its real name.
+# Any NEW hostname needs its own block here for the same reason.
+www.432bleu.com {
+    redir https://432bleu.com{uri} permanent
+}
+
+www.boxoffice.432bleu.com {
+    redir https://boxoffice.432bleu.com{uri} permanent
+}
