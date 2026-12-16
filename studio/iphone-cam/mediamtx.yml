@@ -46,3 +46,11 @@ authInternalUsers:
 # phone apps differ in how they join the server URL and the stream key.
 paths:
   "~^(live/)?cam[12]$":
+    # Save each camera to its own file as it arrives (no re-encode), so the show
+    # can be re-cut from either camera later. Files: ~/edit/cam-iso/live/camN/
+    # (see the volume in compose.yaml). Default deletes after 1 day: 0s = keep.
+    record: yes
+    recordPath: /recordings/%path/%Y-%m-%d_%H-%M-%S-%f
+    recordFormat: fmp4
+    recordSegmentDuration: 1h
+    recordDeleteAfter: 0s

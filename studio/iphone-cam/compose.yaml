@@ -8,6 +8,7 @@ services:
     restart: unless-stopped
     volumes:
       - ./mediamtx.yml:/mediamtx.yml:ro
+      - /home/batestzu/edit/cam-iso:/recordings   # per-camera recordings (record: in mediamtx.yml)
     ports:
       - "1936:1935/tcp"
       - "8890:8890/udp"
