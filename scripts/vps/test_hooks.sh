@@ -56,7 +56,7 @@ reset() {
     [ -f "$T/spawned" ] && kill -9 $(cat "$T/spawned") 2>/dev/null
     cat "$T/loop.log" >> "$T/all_runs.log" 2>/dev/null
     cat "$T/relay.log" >> "$T/all_runs.log" 2>/dev/null
-    rm -f "$T/spawned" "$T/start_loop.called" "$T/loop.log" "$T/last_publish" "$T/relay.log"
+    rm -f "$T/spawned" "$T/start_loop.called" "$T/loop.log" "$T/last_publish" "$T/relay.log" "$T/on_air" "$T/guest_keys"
     sleep 0.3
 }
 trap 'reset; rm -rf "$T"' EXIT
@@ -160,9 +160,52 @@ grep -q "STREAM_KEY is empty" "$T/relay.log" && ok "said why, loudly" || bad "no
 check "loop still up (publisher not relayed)" "$(count "$PAT_LOOP_VIDEO")" 1
 if grep -q "anyKeyAtAll" "$T/relay.log"; then bad "logged the offered key"; else ok "offered key not logged"; fi
 
+# --- guest keys ---
+G=GUESTKEYdoNotUseAnywhere987654321
+GUEST_VIDEO=${RELAY_VIDEO/live\/$K/live/$G}; GUEST_AUDIO=${RELAY_AUDIO/live\/$K/live/$G}
+add_guest() { echo "$(printf %s "$G" | sha256sum | cut -d' ' -f1) testguest" > "$T/guest_keys"; }
+# Runs the real on_publish.sh only up to acceptance, before it launches any ffmpeg.
+accept_only() { sed '/^# Owncast accepts one publisher/,$d' "$HERE/on_publish.sh" > "$T/accept.sh"; bash "$T/accept.sh" "$1"; }
+
+echo "== 9. a listed guest key is accepted when the stage is free"
+reset; add_guest; accept_only "$G"; rc=$?
+check "exit 0" "$rc" 0
+check "on_air is the guest" "$(cat "$T/on_air" 2>/dev/null)" "$(key_tag "$G")"
+grep -q "publisher is testguest" "$T/relay.log" && ok "logged by name" || bad "no name logged"
+
+echo "== 10. a guest cannot take the stage from a live show, and leaving doesn't hurt it"
+reset; add_guest; key_tag "$K" > "$T/on_air"; spawn "$RELAY_VIDEO"; spawn "$RELAY_AUDIO"
+accept_only "$G"; rc=$?
+check "exit 1" "$rc" 1
+if [ -f "$T/last_publish" ]; then bad "refused guest left a stamp"; else ok "refused guest left no stamp"; fi
+HANDOFF_WAIT=3 hook "$G"
+check "show relay untouched" "$(count "$PAT_RELAY_VIDEO")$(count "$PAT_RELAY_AUDIO")" 11
+
+echo "== 11. the main key can take over from a guest; the guest leaving is ignored"
+reset; add_guest; key_tag "$G" > "$T/on_air"; spawn "$GUEST_VIDEO"; spawn "$GUEST_AUDIO"
+accept_only "$K"; rc=$?
+check "exit 0" "$rc" 0
+check "on_air is main" "$(cat "$T/on_air")" "$(key_tag "$K")"
+HANDOFF_WAIT=3 hook "$G"
+check "relay untouched" "$(count "$PAT_RELAY_VIDEO")$(count "$PAT_RELAY_AUDIO")" 11
+
+echo "== 12. a live guest leaves (even if revoked meanwhile): relays down, loop back"
+reset; key_tag "$G" > "$T/on_air"; spawn "$GUEST_VIDEO" deaf; spawn "$GUEST_AUDIO" deaf
+HANDOFF_WAIT=3 hook "$G"
+check "relays gone" "$(count "$PAT_RELAY_VIDEO")$(count "$PAT_RELAY_AUDIO")" 00
+check "loop up" "$(count "$PAT_LOOP_VIDEO")" 1
+
+echo "== 13. main drops just as a guest arrives: the dead relay is still torn down"
+reset; add_guest; key_tag "$K" > "$T/on_air"; spawn "$RELAY_VIDEO" deaf; spawn "$RELAY_AUDIO" deaf
+exec 8> "$T/stream.lock"; flock 8
+HANDOFF_WAIT=3 hook "$K" 8>&- & HOOK=$!
+sleep 0.5; stamp_publish "$G"; flock -u 8; exec 8>&-; wait $HOOK
+check "dead relays gone" "$(count "$PAT_RELAY_VIDEO")$(count "$PAT_RELAY_AUDIO")" 00
+
 echo "== no scenario wrote the real key to any log"
 cat "$T/loop.log" >> "$T/all_runs.log" 2>/dev/null
-if grep -qF "$K" "$T/all_runs.log"; then bad "key found in a log"; else ok "no key in any log"; fi
+cat "$T/relay.log" >> "$T/all_runs.log" 2>/dev/null
+if grep -qF -e "$K" -e "$G" "$T/all_runs.log"; then bad "key found in a log"; else ok "no key in any log"; fi
 
 echo
 echo "passed: $pass   failed: $fail"

@@ -33,14 +33,23 @@ if [ -z "${STREAM_KEY:-}" ]; then
     slog "$LOG" "REFUSED publish: STREAM_KEY is empty or missing in owncast.conf, so no show can go live until it is fixed (see SECRETS.md)"
     exit 1
 fi
-if [ "$INCOMING" != "$STREAM_KEY" ]; then
+if ! OWNER=$(key_owner "$INCOMING"); then
     slog "$LOG" "REFUSED unknown stream key (#$(key_tag "$INCOMING"), ${#INCOMING} chars)"
     exit 1
 fi
 
+# The main key may take the stage from anyone. A guest key may not: without this,
+# a guest pressing Start Streaming mid-show would replace the show on air.
+refuse_if_busy() {
+    [ "$OWNER" != main ] && other_on_air "$INCOMING" || return 0
+    slog "$LOG" "REFUSED $OWNER (#$(key_tag "$INCOMING")): someone else is on air"
+    exit 1
+}
+refuse_if_busy
+
 # Stamp BEFORE waiting for the lock, so an on_publish_done for the previous
 # connection that is still queued behind it knows to stand down.
-stamp_publish
+stamp_publish "$INCOMING"
 
 # Serialize against start_loop.sh and on_publish_done.sh. Children inherit the
 # guard so the fallback below does not deadlock on our own lock.
@@ -52,6 +61,10 @@ stamp_publish
 exec 9> "$VSPOT_HOME/stream.lock"
 flock -w 120 9 || { slog "$LOG" "lock busy for 120s, aborting — the house loop keeps playing"; exit 1; }
 export STREAM_LOCK_HELD=1
+
+refuse_if_busy   # again: someone may have gone live while we waited
+key_tag "$INCOMING" > "$ON_AIR"
+slog "$LOG" "accepted, publisher is $OWNER"
 
 # Owncast accepts one publisher and the loop is holding it. Wait for the
 # connection to really be gone, not just for kill() to return.

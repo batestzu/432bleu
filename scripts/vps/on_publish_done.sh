@@ -26,7 +26,9 @@ slog "$LOG" "on_publish_done fired"
 
 # on_publish refuses a wrong key and never relays it. When that publisher
 # leaves, the show that IS on air must not be torn down.
-if [ -n "$NAME" ] && [ -n "${STREAM_KEY:-}" ] && [ "$NAME" != "$STREAM_KEY" ]; then
+# (The on_air test covers a key that was revoked while its owner was live.)
+if [ -n "$NAME" ] && [ -n "${STREAM_KEY:-}" ] && ! key_owner "$NAME" >/dev/null \
+    && [ "$(key_tag "$NAME")" != "$(on_air_tag)" ]; then
     slog "$LOG" "unknown publisher (key #$(key_tag "$NAME")) left, show untouched"
     exit 0
 fi
@@ -40,9 +42,16 @@ fi
 exec 9> "$VSPOT_HOME/stream.lock"
 flock -w 150 9 || slog "$LOG" "WARNING: lock still held after 150s, proceeding without it"
 
+# A guest who was refused, or who was replaced by the main key, has left. The
+# relays running now belong to someone else.
+if [ -n "$NAME" ] && other_on_air "$NAME" && [ -n "$(on_air_tag)" ]; then
+    slog "$LOG" "publisher #$(key_tag "$NAME") left but is not the one on air, show untouched"
+    exit 0
+fi
+
 # OBS reconnected and its on_publish got the lock first. The relays running now
 # are the NEW ones. See published_since in stream_lib.sh.
-if published_since "$FIRED"; then
+if published_since "$FIRED" "$NAME"; then
     slog "$LOG" "OBS already reconnected, leaving its relay alone"
     exit 0
 fi
@@ -53,7 +62,7 @@ fi
 kill_pattern "$PAT_RELAY_VIDEO" "video relay" "$LOG" 2 &
 kill_pattern "$PAT_RELAY_AUDIO" "audio relay" "$LOG" 2 &
 wait
-rm -f "$VSPOT_HOME/relay.pid" "$VSPOT_HOME/audio_relay.pid"
+rm -f "$VSPOT_HOME/relay.pid" "$VSPOT_HOME/audio_relay.pid" "$ON_AIR"
 
 # Hand over. The supervisor (432bleu-houseloop.service) needs the lock to start
 # the loop, so let go of it entirely.

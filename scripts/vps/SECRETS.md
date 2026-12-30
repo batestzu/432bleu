@@ -131,6 +131,26 @@ Both are free to set correctly before the first registration and effectively per
 
 ---
 
+## Guest stream keys
+
+`STREAM_KEY` in `owncast.conf` is the main key. Anyone else who streams gets their
+own key, so it can be revoked without touching the main one. **Generating a key in
+Owncast's admin is not enough**: `on_publish.sh` refuses any key that is not
+`STREAM_KEY` or listed in `/home/vspot/guest_keys`, and the guest's OBS still looks
+live while the venue plays the house loop. (Seen 2026-12-30.)
+
+`guest_keys` has one line per guest, `<sha256 of the key> <name>`, no plaintext.
+Add one on the VPS as `vspot` (prompts, so the key stays out of shell history):
+
+```bash
+read -rsp 'key: ' k; echo "$(printf %s "$k" | sha256sum | cut -d' ' -f1) NAME" >> ~/guest_keys; unset k
+```
+
+- Revoke: delete the line. No restart needed. It does not cut off a guest who is
+  already live; it stops their next connection.
+- The main key can take the stage from a guest. A guest is refused while anyone
+  else is on air (`relay.log`: `REFUSED NAME (#...): someone else is on air`).
+
 ## Tier 4 — rotate at the provider first
 
 `STRIPE_SECRET_KEY`, `SENDGRID_API_KEY`, `NOWPAYMENTS_API_KEY`, `NOWPAYMENTS_IPN_SECRET`,

@@ -71,6 +71,31 @@ slog() {
 # printed the live key into a session transcript.
 key_tag() { printf '%s' "$1" | sha256sum | cut -c1-8; }
 
+# --- who may publish ---------------------------------------------------------
+# STREAM_KEY (owncast.conf) is the main key. Everyone else gets their own line in
+# guest_keys: "<full sha256 of the key> <name>". Hashes only, so the file holds
+# no secret and no pasted key can break its syntax. Making a key in Owncast's
+# admin is NOT enough on its own: these hooks are the gate. Delete a line to
+# revoke that key. See SECRETS.md.
+GUEST_KEYS=$VSPOT_HOME/guest_keys
+
+# key_owner <key>  ->  prints "main" or the guest's name; returns 1 if unknown.
+key_owner() {
+    local hash name
+    [ -n "$1" ] || return 1
+    [ -n "${STREAM_KEY:-}" ] && [ "$1" = "$STREAM_KEY" ] && { echo main; return 0; }
+    hash=$(printf '%s' "$1" | sha256sum | cut -d' ' -f1)
+    name=$(awk -v h="$hash" '$1 == h { print ($2 == "" ? "guest" : $2); exit }' "$GUEST_KEYS" 2>/dev/null)
+    [ -n "$name" ] && echo "$name"
+}
+
+# on_air holds the key_tag of the publisher whose relay is (or was last) up.
+ON_AIR=$VSPOT_HOME/on_air
+on_air_tag() { cat "$ON_AIR" 2>/dev/null; }
+
+# other_on_air <key> — 0 when a relay is up for a different key than this one.
+other_on_air() { relay_running && [ "$(on_air_tag)" != "$(key_tag "$1")" ]; }
+
 # --- process control ---------------------------------------------------------
 # pids_matching <pattern>
 # Candidates from pgrep, then narrowed to processes whose name really is
@@ -141,13 +166,18 @@ relay_running() {
 # stands down if that stamp is newer than the moment it fired.
 PUBLISH_STAMP=$VSPOT_HOME/last_publish
 now_ns() { date +%s%N; }
-stamp_publish() { now_ns > "$PUBLISH_STAMP"; }
+# stamp_publish [key] — also records whose publish it was, as a key_tag.
+stamp_publish() { echo "$(now_ns) ${1:+$(key_tag "$1")}" > "$PUBLISH_STAMP"; }
 
-# published_since <ns> — 0 when an accepted publish started after <ns>.
+# published_since <ns> [key] — 0 when an accepted publish started after <ns>.
+# With a key, only a publish by that same key counts: somebody else arriving is
+# not this publisher reconnecting, and their relay still has to be torn down.
 published_since() {
-    local t
-    t=$(cat "$PUBLISH_STAMP" 2>/dev/null) || return 1
-    [ -n "$t" ] && [ "$t" -gt "$1" ] 2>/dev/null
+    local t tag
+    [ -r "$PUBLISH_STAMP" ] || return 1
+    read -r t tag < "$PUBLISH_STAMP"
+    [ -n "$t" ] && [ "$t" -gt "$1" ] 2>/dev/null || return 1
+    [ -z "${2:-}" ] || [ -z "$tag" ] || [ "$tag" = "$(key_tag "$2")" ]
 }
 
 # record_pid <pattern> <pidfile>
